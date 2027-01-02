@@ -4,8 +4,8 @@
 #include "soh/Enhancements/randomizer/SeedContext.h"
 #include "soh/Enhancements/randomizer/entrance.h"
 
-#include "logic/generated/soh/functions.gen.h"
-#include "logic/generated/soh/regions.gen.h"
+#include "functions.gen.h"
+#include "regions.gen.h"
 
 #include <fstream>
 #include <spdlog/spdlog.h>

@@ -209,11 +209,16 @@ set(
 set(
     SHIPWRIGHT_RLS_COMPILER_DIR
     "${SHIPWRIGHT_RLS_LOGIC_DIR}/RandoLogicScript"
+    CACHE PATH
+    "RandoLogicScript compiler source directory"
 )
+
+set(SHIPWRIGHT_RLS_TRANSPILER "soh_c" CACHE STRING "RandoLogicScript transpiler for Shipwright")
+set_property(CACHE SHIPWRIGHT_RLS_TRANSPILER PROPERTY STRINGS soh soh_c)
 
 set(
     SHIPWRIGHT_RLS_GENERATED_DIR
-    "${SHIPWRIGHT_RLS_LOGIC_DIR}/generated/soh"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/soh"
     CACHE PATH
     "Directory containing RLS-generated Shipwright logic"
 )
@@ -233,7 +238,7 @@ rls_add_logic_generation(
         "${SHIPWRIGHT_RLS_GENERATED_DIR}"
 
     TRANSPILER
-        "soh"
+        "${SHIPWRIGHT_RLS_TRANSPILER}"
 
     TARGET_PREFIX
         "shipwright-rls"

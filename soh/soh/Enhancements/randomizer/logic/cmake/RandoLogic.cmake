@@ -69,8 +69,11 @@ function(rls_add_logic_generation)
         )
     endif()
 
-    if(NOT RLS_TRANSPILER)
-        set(RLS_TRANSPILER "soh")
+    if(NOT DEFINED RLS_TRANSPILER)
+        set(RLS_TRANSPILER "soh_c")
+    endif()
+    if(NOT RLS_TRANSPILER STREQUAL "soh" AND NOT RLS_TRANSPILER STREQUAL "soh_c")
+        message(FATAL_ERROR "Unsupported RLS transpiler '${RLS_TRANSPILER}'; expected soh or soh_c.")
     endif()
 
     if(NOT RLS_TARGET_PREFIX)
@@ -116,10 +119,10 @@ function(rls_add_logic_generation)
 
     if(NOT EXISTS "${RLS_COMPILER_DIR}/CMakeLists.txt")
         message(FATAL_ERROR
-            "The RandoLogicScript compiler submodule was not found:\n"
+            "The RandoLogicScript compiler source directory was not found:\n"
             "  ${RLS_COMPILER_DIR}\n"
             "\n"
-            "Initialize submodules with:\n"
+            "Set SHIPWRIGHT_RLS_COMPILER_DIR or initialize submodules with:\n"
             "  git submodule update --init"
         )
     endif()
@@ -142,6 +145,37 @@ function(rls_add_logic_generation)
         "${CMAKE_BINARY_DIR}/${RLS_TARGET_PREFIX}-compiler"
     )
 
+    # A CMake build directory cannot be reused with another source checkout.
+    if(NOT RLS_COMPILER_DIR STREQUAL "${RLS_LOGIC_DIR}/RandoLogicScript")
+        string(SHA256 RLS_COMPILER_DIR_HASH "${RLS_COMPILER_DIR}")
+        string(SUBSTRING "${RLS_COMPILER_DIR_HASH}" 0 16 RLS_COMPILER_DIR_HASH)
+        string(APPEND RLS_COMPILER_BUILD_DIR "-${RLS_COMPILER_DIR_HASH}")
+    endif()
+
+    # RLS places the executable under console/. Multi-configuration
+    # generators add the selected configuration as another directory.
+    #
+    # Do not test CMAKE_CONFIGURATION_TYPES here. Shipwright can set that
+    # variable even when CMake is using a single-config generator such as
+    # Ninja. Query the active generator directly instead.
+    get_property(
+        RLS_IS_MULTI_CONFIG
+        GLOBAL
+        PROPERTY GENERATOR_IS_MULTI_CONFIG
+    )
+
+    if(RLS_IS_MULTI_CONFIG)
+        set(
+            RLS_COMPILER_EXECUTABLE
+            "${RLS_COMPILER_BUILD_DIR}/console/Release/RandoLogicScript${CMAKE_EXECUTABLE_SUFFIX}"
+        )
+    else()
+        set(
+            RLS_COMPILER_EXECUTABLE
+            "${RLS_COMPILER_BUILD_DIR}/console/RandoLogicScript${CMAKE_EXECUTABLE_SUFFIX}"
+        )
+    endif()
+
     # Build the compiler in Release regardless of Shipwright's current
     # configuration. The compiler is a build-time host tool, not part of the
     # shipped application.
@@ -150,6 +184,9 @@ function(rls_add_logic_generation)
 
         SOURCE_DIR
             "${RLS_COMPILER_DIR}"
+
+        PREFIX
+            "${RLS_COMPILER_BUILD_DIR}-prefix"
 
         BINARY_DIR
             "${RLS_COMPILER_BUILD_DIR}"
@@ -164,6 +201,9 @@ function(rls_add_logic_generation)
             --build <BINARY_DIR>
             --config Release
             --target RandoLogicScript
+
+        BUILD_BYPRODUCTS
+            "${RLS_COMPILER_EXECUTABLE}"
 
         INSTALL_COMMAND
             ""
@@ -187,30 +227,6 @@ function(rls_add_logic_generation)
             TRUE
     )
 
-    # RLS places the executable under console/. Multi-configuration
-    # generators add the selected configuration as another directory.
-    #
-    # Do not test CMAKE_CONFIGURATION_TYPES here. Shipwright can set that
-    # variable even when CMake is using a single-config generator such as
-    # Ninja. Query the active generator directly instead.
-    get_property(
-        RLS_IS_MULTI_CONFIG
-        GLOBAL
-        PROPERTY GENERATOR_IS_MULTI_CONFIG
-    )
-
-    if(RLS_IS_MULTI_CONFIG)
-         set(
-             RLS_COMPILER_EXECUTABLE
-             "${RLS_COMPILER_BUILD_DIR}/console/Release/RandoLogicScript${CMAKE_EXECUTABLE_SUFFIX}"
-         )
-     else()
-         set(
-             RLS_COMPILER_EXECUTABLE
-             "${RLS_COMPILER_BUILD_DIR}/console/RandoLogicScript${CMAKE_EXECUTABLE_SUFFIX}"
-         )
-     endif()
-
     message(
         STATUS
         "RLS compiler executable: ${RLS_COMPILER_EXECUTABLE}"
@@ -225,47 +241,36 @@ function(rls_add_logic_generation)
 
         "${RLS_LOGIC_DIR}/src/*.rls"
         "${RLS_LOGIC_DIR}/stdlib/*.rls"
-        "${RLS_LOGIC_DIR}/*.rls"
+    )
+    file(GLOB RLS_ROOT_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE "${RLS_LOGIC_DIR}/*.rls")
+    list(APPEND RLS_LOGIC_INPUTS ${RLS_ROOT_INPUTS} "${RLS_MANIFEST}")
+
+    # Make also needs a file dependency to notice a changed generation command.
+    set(RLS_GENERATION_CONFIG "${CMAKE_CURRENT_BINARY_DIR}/${RLS_TARGET_PREFIX}-generation.txt")
+    file(GENERATE OUTPUT "${RLS_GENERATION_CONFIG}"
+        CONTENT "${RLS_TRANSPILER}\n${RLS_COMPILER_EXECUTABLE}\n")
+
+    set(
+        RLS_GENERATED_HEADERS
+        "${RLS_OUTPUT_DIR}/functions.gen.h"
+        "${RLS_OUTPUT_DIR}/regions.gen.h"
     )
 
-    list(APPEND RLS_LOGIC_INPUTS "${RLS_MANIFEST}")
-
-    # Track compiler implementation changes. Existing files become normal
-    # build dependencies, and CONFIGURE_DEPENDS detects newly added files.
-    file(
-        GLOB_RECURSE
-        RLS_COMPILER_INPUTS
-        CONFIGURE_DEPENDS
-        LIST_DIRECTORIES FALSE
-
-        "${RLS_COMPILER_DIR}/CMakeLists.txt"
-        "${RLS_COMPILER_DIR}/*.cmake"
-        "${RLS_COMPILER_DIR}/*.cpp"
-        "${RLS_COMPILER_DIR}/*.cc"
-        "${RLS_COMPILER_DIR}/*.c"
-        "${RLS_COMPILER_DIR}/*.h"
-        "${RLS_COMPILER_DIR}/*.hpp"
-        "${RLS_COMPILER_DIR}/*.in"
-        "${RLS_COMPILER_DIR}/*.json"
+    set(
+        RLS_GENERATED_SOURCES
+        "${RLS_OUTPUT_DIR}/regions.gen.cpp"
     )
 
-    if(RLS_TRANSPILER STREQUAL "soh")
-        set(
-            RLS_GENERATED_HEADERS
-            "${RLS_OUTPUT_DIR}/functions.gen.h"
-            "${RLS_OUTPUT_DIR}/regions.gen.h"
-        )
-
-        set(
-            RLS_GENERATED_SOURCES
-            "${RLS_OUTPUT_DIR}/functions.gen.cpp"
-            "${RLS_OUTPUT_DIR}/regions.gen.cpp"
-        )
+    set(RLS_CPP_FUNCTIONS "${RLS_OUTPUT_DIR}/functions.gen.cpp")
+    set(RLS_C_HEADER "${RLS_OUTPUT_DIR}/logic.gen.h")
+    set(RLS_C_SOURCE "${RLS_OUTPUT_DIR}/logic.gen.c")
+    if(RLS_TRANSPILER STREQUAL "soh_c")
+        list(APPEND RLS_GENERATED_HEADERS "${RLS_C_HEADER}")
+        list(APPEND RLS_GENERATED_SOURCES "${RLS_C_SOURCE}")
+        set(RLS_STALE_OUTPUTS "${RLS_CPP_FUNCTIONS}")
     else()
-        message(FATAL_ERROR
-            "RandoLogic.cmake does not yet have a declared output list for "
-            "the '${RLS_TRANSPILER}' transpiler."
-        )
+        list(APPEND RLS_GENERATED_SOURCES "${RLS_CPP_FUNCTIONS}")
+        set(RLS_STALE_OUTPUTS "${RLS_C_HEADER}" "${RLS_C_SOURCE}")
     endif()
 
     set(
@@ -282,6 +287,9 @@ function(rls_add_logic_generation)
             "${CMAKE_COMMAND}" -E make_directory "${RLS_OUTPUT_DIR}"
 
         COMMAND
+            "${CMAKE_COMMAND}" -E rm -f ${RLS_STALE_OUTPUTS}
+
+        COMMAND
             "${RLS_COMPILER_EXECUTABLE}"
             --project "${RLS_MANIFEST}"
             --transpiler "${RLS_TRANSPILER}"
@@ -289,8 +297,9 @@ function(rls_add_logic_generation)
 
         DEPENDS
             "${RLS_COMPILER_TARGET}"
+            "${RLS_COMPILER_EXECUTABLE}"
+            "${RLS_GENERATION_CONFIG}"
             ${RLS_LOGIC_INPUTS}
-            ${RLS_COMPILER_INPUTS}
 
         WORKING_DIRECTORY
             "${RLS_LOGIC_DIR}"
@@ -322,8 +331,9 @@ function(rls_add_logic_generation)
 
             DEPENDS
                 "${RLS_COMPILER_TARGET}"
+                "${RLS_COMPILER_EXECUTABLE}"
+                "${RLS_GENERATION_CONFIG}"
                 ${RLS_LOGIC_INPUTS}
-                ${RLS_COMPILER_INPUTS}
 
             WORKING_DIRECTORY
                 "${RLS_LOGIC_DIR}"

@@ -13,7 +13,7 @@
 #include "SeedContext.h"
 #include "randomizer.h"
 #include "location_access.h"
-#include "logic/generated/soh/functions.gen.h"
+#include "functions.gen.h"
 
 extern "C" {
 #include "macros.h"
